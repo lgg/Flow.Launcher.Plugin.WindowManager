@@ -9,6 +9,14 @@ internal readonly record struct LayoutRect(int Left, int Top, int Right, int Bot
 {
     public int Width => Right - Left;
     public int Height => Bottom - Top;
+
+    public LayoutRect OuterBoundsFor(LayoutRect outer, LayoutRect visible) => new(
+        Left - (visible.Left - outer.Left), Top - (visible.Top - outer.Top),
+        Right + (outer.Right - visible.Right), Bottom + (outer.Bottom - visible.Bottom));
+
+    public bool Matches(LayoutRect other, int tolerance = 2) =>
+        Math.Abs(Left - other.Left) <= tolerance && Math.Abs(Top - other.Top) <= tolerance &&
+        Math.Abs(Right - other.Right) <= tolerance && Math.Abs(Bottom - other.Bottom) <= tolerance;
 }
 
 internal readonly record struct LayoutSpec(int Columns, int Rows, bool Auto = false, bool Restore = false)

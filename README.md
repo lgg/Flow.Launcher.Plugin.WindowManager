@@ -106,9 +106,13 @@ Open Flow Launcher while the target application is active. Use:
 | `wm grid 2x3` | Two columns, three rows |
 | `wm layout restore` | Undo the most recent group layout on this monitor and desktop |
 
-Fixed layouts leave unused cells empty and extra windows unchanged. Windows are ordered from left to right, then top to bottom; minimized, hidden, tool and non-resizable windows are excluded. The taskbar work area and DPI are respected. Windows that reject the requested size are restored when possible; layout diagnostics are written to the Flow Launcher log. Undo is in memory, per monitor and virtual desktop, and does not move windows back from another monitor or desktop. The existing `wm restore` command still restores only the active window. Layouts are applied on demand, not continuously. For a release, the master push build publishes a version change only after compilation, tests and packaging succeed. If Actions were disabled on the fork, enable them and run the build workflow on master with `publish_release` enabled.
+Fixed layouts leave unused cells empty and extra windows unchanged. Columns are ordered left to right; rows and grids top to bottom, then left to right; minimized, hidden, tool and non-resizable windows are excluded. The taskbar work area is divided in physical pixels under a per-monitor V2 DPI context. Invisible resize borders are measured from DWM and corrected again after positioning if the frame changes. Windows that reject the requested size are restored when possible; layout diagnostics are written to the Flow Launcher log. Undo is in memory, per monitor and virtual desktop, and does not move windows back from another monitor or desktop. The existing `wm restore` command still restores only the active window. Layouts are applied on demand, not continuously. For a release, the master push build publishes an unreleased manifest version only after compilation, tests and packaging succeed. If Actions were disabled on the fork, enable them and run the build workflow on master with `publish_release` enabled.
 
 Install the fork ZIP from [fork releases](https://github.com/lgg/Flow.Launcher.Plugin.WindowManager/releases). The upstream store listing does not distribute these changes; replace the original plugin rather than installing two copies with the same ID.
+
+### Manual Windows acceptance
+
+On Windows 10/11 with displays at different scaling settings (100%, 125%, 150%, 175%, 200%), open three or four resizable windows on one display. Run columns, rows, grid, auto and layout restore. Verify the visible edges meet without overlaps, the taskbar stays uncovered, and windows on other monitors/desktops are untouched. Repeat with a maximized window and a window that has a restrictive minimum size. The automated geometry tests use simulated physical coordinates and borders; they do not substitute for this desktop test.
 
 ## 📚 Reference
 

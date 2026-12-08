@@ -1,102 +1,106 @@
 name: build
-
 on:
+  push:
+    branches: [master]
+  pull_request:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publish the tested plugin version from master
+        description: Publish unreleased version from master
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      publish_release:
         type: boolean
         default: false
-  push:
-    branches:
-      - master
-    paths-ignore:
-      - '*.md'
-  pull_request:
-    paths-ignore:
-      - '*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: window-manager-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-
   build:
-    
+    runs-on: windows-2025
+    timeout-minutes: 30
     permissions:
       contents: write
-      pull-requests: write
-    
-    runs-on: windows-latest
-
-    env:
-      Solution_Path: Flow.Launcher.Plugin.WindowManager.sln
-      Project_Path: build\Build.csproj
-
     steps:
-
-      # Checkout codes
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      # Install the .NET Core workload
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            9.0.x
-
-      # Restore dependencies for entire solution
-      - name: Restore dependencies
-        run: dotnet restore ${{ env.Solution_Path }}
-
-      # Build the entire solution
+          dotnet-version: 9.0.x
+      - name: Restore
+        run: dotnet restore Flow.Launcher.Plugin.WindowManager.sln
       - name: Build
-        run: dotnet build ${{ env.Solution_Path }} --configuration Release
-
-      # Execute all unit tests in the solution
-      - name: Execute unit tests
-        run: dotnet test ${{ env.Solution_Path }} --configuration Release --no-build
-
-      - name: Test layout geometry and commands
-        run: dotnet run --project tests/Layout.Tests/Layout.Tests.csproj --configuration Release
-
-      # Run the build task
-      - name: Run build task
-        run: dotnet run --project ${{ env.Project_Path }}
-
-      # Upload the Build package
-      - name: Upload Build package
-        uses: actions/upload-artifact@v7
-        with:
-          retention-days: 7
-          path: |
-            output/Window Manager*.zip
-          compression-level: 0
-
-      - name: Read package version
-        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
-        id: fork_version
+        run: dotnet build Flow.Launcher.Plugin.WindowManager.sln -c Release --no-restore
+      - name: Test solution
+        run: dotnet test Flow.Launcher.Plugin.WindowManager.sln -c Release --no-build
+      - name: Test layout geometry and DPI frame compensation
+        run: dotnet run --project tests/Layout.Tests/Layout.Tests.csproj -c Release
+      - name: Package tested plugin
+        id: package
         shell: pwsh
         run: |
-          $version = (Get-Content 'src/Flow.Launcher.Plugin.WindowManager/plugin.json' -Raw | ConvertFrom-Json).Version
-          "tag=v$version" >> $env:GITHUB_OUTPUT
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
-            "changed=true" >> $env:GITHUB_OUTPUT
-            return
+          $ErrorActionPreference = 'Stop'
+          $project = 'src/Flow.Launcher.Plugin.WindowManager/Flow.Launcher.Plugin.WindowManager.csproj'
+          $manifest = Get-Content 'src/Flow.Launcher.Plugin.WindowManager/plugin.json' -Raw | ConvertFrom-Json
+          $version = $manifest.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
+          [xml]$csproj = Get-Content $project -Raw
+          if ($csproj.Project.PropertyGroup.Version -ne $version) { throw 'Project and manifest version mismatch' }
+          dotnet publish $project -c Release --no-build -o package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($entry in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath, 'Languages/en.xaml')) {
+            if (-not (Test-Path -LiteralPath (Join-Path 'package' $entry) -PathType Leaf)) { throw "Missing $entry" }
           }
-          $previous = git show "$($env:BEFORE):src/Flow.Launcher.Plugin.WindowManager/plugin.json" 2>$null
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to read previous plugin version' }
-          $oldVersion = (($previous -join "`n") | ConvertFrom-Json).Version
-          "changed=$($version -ne $oldVersion)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
-        env:
-          BEFORE: ${{ github.event.before }}
-
-      - name: Publish fork release after successful checks
-        if: github.ref == 'refs/heads/master' && steps.fork_version.outputs.changed == 'true'
-        uses: softprops/action-gh-release@v3
+          $packed = Get-Content 'package/plugin.json' -Raw | ConvertFrom-Json
+          if ($packed.Version -ne $version -or $packed.ID -ne $manifest.ID) { throw 'Packaged manifest mismatch' }
+          New-Item -ItemType Directory -Force output | Out-Null
+          $zip = "output/Window Manager-$version.zip"
+          Compress-Archive -Path 'package/*' -DestinationPath $zip -Force
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.fork_version.outputs.tag }}
+          name: window-manager-validated-package
+          path: output/*.zip
+          if-no-files-found: error
+      - name: Check release availability
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish_release)
+        id: release
+        uses: actions/github-script@v7
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+        with:
+          script: |
+            const tag = process.env.TAG;
+            try {
+              await github.rest.repos.getReleaseByTag({...context.repo, tag});
+              core.setOutput('create', 'false');
+              return;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            try {
+              const ref = await github.rest.git.getRef({...context.repo, ref:'tags/'+tag});
+              if (ref.data.object.sha !== context.sha || ref.data.object.type !== 'commit')
+                throw new Error('Tag exists for a different source; review before publishing');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            core.setOutput('create', 'true');
+      - name: Publish release
+        if: steps.release.outputs.create == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.package.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          files: output/Window Manager*.zip
+          files: ${{ steps.package.outputs.zip }}
           fail_on_unmatched_files: true
           generate_release_notes: true

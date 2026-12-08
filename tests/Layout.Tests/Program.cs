@@ -34,4 +34,28 @@ foreach (string invalid in new[] {"grid 0x3", "grid 20x20", "columns -1", "rows 
     Check(!LayoutSpec.TryParse(invalid, out _), $"Rejected {invalid}");
 try { Parse("columns 3").Cells(new(0, 0, 2, 5), 3); throw new Exception("Tiny work area accepted"); }
 catch (ArgumentOutOfRangeException) { }
-Console.WriteLine("All layout tests passed.");
+// Synthetic physical monitor coordinates and measured resize borders at common DPI scales.
+// The layout fraction must not change with DPI, only the invisible border compensation.
+foreach (int scale in new[] {100, 125, 150, 175, 200})
+{
+    int border = 8 * scale / 100;
+    var scaledWork = new LayoutRect(-2560, 40, 0, 1400);
+    var visible = new LayoutRect(-2500, 60, -1800, 700);
+    var outer = new LayoutRect(visible.Left - border, visible.Top, visible.Right + border, visible.Bottom + border);
+    foreach (string command in new[] {"columns 3", "columns 4", "rows 3", "rows 4", "grid 3x2", "grid 2x3"})
+    {
+        var spec = Parse(command);
+        var cells = spec.Cells(scaledWork, spec.Columns * spec.Rows);
+        Check(cells.Sum(c => (long)c.Width * c.Height) == (long)scaledWork.Width * scaledWork.Height, "Full physical work area");
+        foreach (var cell in cells)
+        {
+            var target = cell.OuterBoundsFor(outer, visible);
+            Check(target.Left + border == cell.Left && target.Top == cell.Top &&
+                target.Right - border == cell.Right && target.Bottom - border == cell.Bottom, $"Frame compensation {scale}%");
+        }
+    }
+    var requested = new LayoutRect(-2560, 40, -1920, 1400);
+    Check(requested.Matches(new(-2559, 40, -1920, 1399)), "Rounding tolerance");
+    Check(!requested.Matches(new(-2560, 40, -1800, 1400)), "Reject min-size overflow");
+}
+Console.WriteLine("All layout and physical-frame geometry tests passed.");

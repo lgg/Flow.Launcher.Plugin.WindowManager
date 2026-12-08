@@ -14,7 +14,7 @@ internal static class WindowLayout
     private const uint NoActivateNoZOrder = 0x0010 | 0x0004;
 
     private sealed record Snapshot(IntPtr Handle, uint Process, uint Thread, Placement Placement);
-    private sealed record Candidate(IntPtr Handle, uint Process, uint Thread, NativeRect Bounds, Placement Placement);
+    private sealed record Candidate(IntPtr Handle, uint Process, uint Thread, NativeRect Bounds);
 
     public static bool IsExternalForeground(IntPtr hwnd) => hwnd != IntPtr.Zero && IsWindow(hwnd) &&
         GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid != OwnProcess;
@@ -65,12 +65,13 @@ internal static class WindowLayout
                 {
                     uint thread = GetWindowThreadProcessId(hwnd, out uint process);
                     if (thread == 0 || process == OwnProcess || !Eligible(hwnd, desktop, monitor)) return true;
-                    var placement = new Placement { Length = Marshal.SizeOf<Placement>() };
-                    if (GetWindowRect(hwnd, out var rect) && GetWindowPlacement(hwnd, ref placement))
-                        candidates.Add(new(hwnd, process, thread, rect, placement));
+                    if (GetWindowRect(hwnd, out var rect))
+                        candidates.Add(new(hwnd, process, thread, rect));
                     return true;
                 }, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
-                var ordered = candidates.OrderBy(w => w.Bounds.Left).ThenBy(w => w.Bounds.Top)
+                var ordered = (spec.Columns == 1 || spec.Rows > 1
+                    ? candidates.OrderBy(w => w.Bounds.Top).ThenBy(w => w.Bounds.Left)
+                    : candidates.OrderBy(w => w.Bounds.Left).ThenBy(w => w.Bounds.Top))
                     .ThenBy(w => w.Handle.ToInt64()).ToList();
                 var cells = spec.Cells(new(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom), ordered.Count);
                 if (cells.Count == 0) { report("No eligible windows on this monitor and desktop."); return; }
@@ -83,10 +84,17 @@ internal static class WindowLayout
                         var item = ordered[i];
                         if (GetWindowThreadProcessId(item.Handle, out uint process) != item.Thread ||
                             process != item.Process || !Eligible(item.Handle, desktop, monitor)) continue;
-                        var original = new Snapshot(item.Handle, item.Process, item.Thread, item.Placement);
+                        var placementBefore = new Placement { Length = Marshal.SizeOf<Placement>() };
+                        if (!GetWindowPlacement(item.Handle, ref placementBefore)) continue;
+                        var original = new Snapshot(item.Handle, item.Process, item.Thread, placementBefore);
                         // Capture before the first mutation, including unmaximizing.
                         undo.Add(original);
-                        if (IsZoomed(item.Handle)) ShowWindow(item.Handle, 4); // SW_SHOWNOACTIVATE
+                        if (IsZoomed(item.Handle))
+                        {
+                            var normal = original.Placement;
+                            normal.ShowCmd = 4; // SW_SHOWNOACTIVATE, normal size without focus change.
+                            SetWindowPlacement(item.Handle, ref normal);
+                        }
                         if (IsZoomed(item.Handle) || !Move(item.Handle, cells[i]))
                         {
                             var placement = original.Placement;
@@ -124,22 +132,38 @@ internal static class WindowLayout
 
     private static bool Move(IntPtr hwnd, LayoutRect cell)
     {
-        if (!GetWindowRect(hwnd, out var outer) ||
-            DwmGetWindowAttribute(hwnd, 9, out NativeRect frame, Marshal.SizeOf<NativeRect>()) != 0) return false;
-        int left = frame.Left - outer.Left, top = frame.Top - outer.Top;
-        int right = outer.Right - frame.Right, bottom = outer.Bottom - frame.Bottom;
-        int width = cell.Width + left + right, height = cell.Height + top + bottom;
-        if (width <= 0 || height <= 0 ||
-            !SetWindowPos(hwnd, IntPtr.Zero, cell.Left - left, cell.Top - top, width, height, NoActivateNoZOrder)) return false;
-        // GetWindowRect reflects the synchronous SetWindowPos result without waiting for DWM composition.
-        // Apps can enforce a minimum size; don't leave an overlapping window behind.
-        if (!GetWindowRect(hwnd, out var actual)) return false;
-        return Math.Abs(actual.Left - (cell.Left - left)) <= 2 && Math.Abs(actual.Top - (cell.Top - top)) <= 2 &&
-               Math.Abs(actual.Right - (cell.Right + right)) <= 2 && Math.Abs(actual.Bottom - (cell.Bottom + bottom)) <= 2;
+        // A restored maximized window may initially land on a different-DPI monitor.
+        // Re-read the actual physical frame after positioning to correct changed borders.
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (DwmFlush() != 0 || !ReadFrame(hwnd, out var outer, out var visible)) return false;
+            if (cell.Matches(visible)) return true;
+            var target = cell.OuterBoundsFor(outer, visible);
+            if (target.Width <= 0 || target.Height <= 0 ||
+                !SetWindowPos(hwnd, IntPtr.Zero, target.Left, target.Top, target.Width, target.Height, NoActivateNoZOrder))
+                return false;
+            if (!GetWindowRect(hwnd, out var actual) || !target.Matches(actual.ToLayoutRect()))
+                return false; // The app may enforce its own minimum size.
+        }
+        return DwmFlush() == 0 && ReadFrame(hwnd, out _, out var finalFrame) && cell.Matches(finalFrame);
+    }
+
+    private static bool ReadFrame(IntPtr hwnd, out LayoutRect outer, out LayoutRect visible)
+    {
+        outer = visible = default;
+        if (!GetWindowRect(hwnd, out var nativeOuter) ||
+            DwmGetWindowAttribute(hwnd, 9, out NativeRect nativeFrame, Marshal.SizeOf<NativeRect>()) != 0) return false;
+        outer = nativeOuter.ToLayoutRect();
+        visible = nativeFrame.ToLayoutRect();
+        return outer.Width > 0 && outer.Height > 0 && visible.Width > 0 && visible.Height > 0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect { public int Left, Top, Right, Bottom; }
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
+        public LayoutRect ToLayoutRect() => new(Left, Top, Right, Bottom);
+    }
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)]
@@ -167,7 +191,6 @@ internal static class WindowLayout
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -178,6 +201,7 @@ internal static class WindowLayout
     [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr hwnd, ref Placement placement);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out int value, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out NativeRect value, int size);
 }
