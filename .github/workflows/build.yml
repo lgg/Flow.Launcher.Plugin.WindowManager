@@ -53,7 +53,8 @@ jobs:
           $version = $manifest.Version
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
           [xml]$csproj = Get-Content $project -Raw
-          if ($csproj.Project.PropertyGroup.Version -ne $version) { throw 'Project and manifest version mismatch' }
+          $versionNodes = $csproj.SelectNodes('/Project/PropertyGroup/Version')
+          if ($versionNodes.Count -ne 1 -or $versionNodes[0].InnerText.Trim() -cne $version) { throw 'Project and manifest version mismatch' }
           dotnet publish $project -c Release --no-build -o package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($entry in @('plugin.json', $manifest.ExecuteFileName, $manifest.IcoPath, 'Languages/en.xaml')) {
