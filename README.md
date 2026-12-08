@@ -7,8 +7,8 @@
 <p>
   <img src="https://img.shields.io/maintenance/yes/3000">
   <a href="https://github.com/Flow-Launcher/Flow.Launcher"><img src="https://img.shields.io/badge/Flow%20Launcher-2.0.0+-blue"></a>
-  <img src="https://img.shields.io/github/release-date/Jack251970/Flow.Launcher.Plugin.WindowManager">
-  <a href="https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager/releases/latest"><img src="https://img.shields.io/github/v/release/Jack251970/Flow.Launcher.Plugin.WindowManager"></a>
+  <img src="https://img.shields.io/github/release-date/lgg/Flow.Launcher.Plugin.WindowManager">
+  <a href="https://github.com/lgg/Flow.Launcher.Plugin.WindowManager/releases/latest"><img src="https://img.shields.io/github/v/release/lgg/Flow.Launcher.Plugin.WindowManager"></a>
   <img src="https://img.shields.io/github/license/Jack251970/Flow.Launcher.Plugin.WindowManager">
 </p>
 
@@ -43,18 +43,18 @@
 
 * Plugin Store (Recommended)
 
-  1. Search `Window Manager` in Flow Launcher Plugin Store and install
+  1. The store installs the upstream version. To use group layouts, install the fork ZIP manually below.
 
 * Manually Release
 
-  1. Downlaod zip file from [Release](https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager/releases)
+  1. Download zip file from [Release](https://github.com/lgg/Flow.Launcher.Plugin.WindowManager/releases)
   2. Unzip the release zip file
   3. Place the released contents in your `%appdata%/FlowLauncher/Plugins` folder and **restart** Flow Launcher
 
 * Manually Build
 
   1. Clone the repository
-  2. Run `build.ps1` or `build.sh` to publish the plugin in `output` folder
+  2. Run `build.ps1` to publish the plugin in `output` folder
   3. Unzip the release zip file
   4. Place the released contents in your `%appdata%/FlowLauncher/Plugins` folder and **restart** Flow Launcher
 
@@ -89,9 +89,26 @@ Then we can verify if it succeeded:
 > Running as administrator may launch other applications with elevated privileges without UAC prompts.
 > So please use this with caution.
 
-### 2. Uninstall Programs
+### 2. Window commands
 
 Use the action keyword to search for commands in Flow Launcher and click any result to execute it.
+
+### 3. Group layouts (fork)
+
+Open Flow Launcher while the target application is active. Use:
+
+| Command | Layout |
+| --- | --- |
+| `wm columns 3` / `wm columns 4` | Equal full-height columns |
+| `wm columns 2` / `wm columns 5` | Two or five columns |
+| `wm columns auto` | One column per eligible window |
+| `wm rows 3` / `wm rows auto` | Full-width rows |
+| `wm grid 2x3` | Two columns, three rows |
+| `wm layout restore` | Undo the most recent group layout on this monitor and desktop |
+
+Fixed layouts leave unused cells empty and extra windows unchanged. Windows are ordered from left to right, then top to bottom; minimized, hidden, tool and non-resizable windows are excluded. The taskbar work area and DPI are respected. Windows that reject the requested size are restored when possible; layout diagnostics are written to the Flow Launcher log. Undo is in memory, per monitor and virtual desktop, and does not move windows back from another monitor or desktop. The existing `wm restore` command still restores only the active window. Layouts are applied on demand, not continuously. For a release, the master push build publishes a version change only after compilation, tests and packaging succeed. If Actions were disabled on the fork, enable them and run the build workflow on master with `publish_release` enabled.
+
+Install the fork ZIP from [fork releases](https://github.com/lgg/Flow.Launcher.Plugin.WindowManager/releases). The upstream store listing does not distribute these changes; replace the original plugin rather than installing two copies with the same ID.
 
 ## 📚 Reference
 

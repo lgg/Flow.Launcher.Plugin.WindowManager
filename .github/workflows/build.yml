@@ -2,6 +2,11 @@ name: build
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the tested plugin version from master
+        type: boolean
+        default: false
   push:
     branches:
       - master
@@ -30,6 +35,8 @@ jobs:
       # Checkout codes
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # Install the .NET Core workload
       - name: Setup .NET
@@ -50,6 +57,9 @@ jobs:
       - name: Execute unit tests
         run: dotnet test ${{ env.Solution_Path }} --configuration Release --no-build
 
+      - name: Test layout geometry and commands
+        run: dotnet run --project tests/Layout.Tests/Layout.Tests.csproj --configuration Release
+
       # Run the build task
       - name: Run build task
         run: dotnet run --project ${{ env.Project_Path }}
@@ -62,3 +72,31 @@ jobs:
           path: |
             output/Window Manager*.zip
           compression-level: 0
+
+      - name: Read package version
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+        id: fork_version
+        shell: pwsh
+        run: |
+          $version = (Get-Content 'src/Flow.Launcher.Plugin.WindowManager/plugin.json' -Raw | ConvertFrom-Json).Version
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            "changed=true" >> $env:GITHUB_OUTPUT
+            return
+          }
+          $previous = git show "$($env:BEFORE):src/Flow.Launcher.Plugin.WindowManager/plugin.json" 2>$null
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read previous plugin version' }
+          $oldVersion = (($previous -join "`n") | ConvertFrom-Json).Version
+          "changed=$($version -ne $oldVersion)".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+        env:
+          BEFORE: ${{ github.event.before }}
+
+      - name: Publish fork release after successful checks
+        if: github.ref == 'refs/heads/master' && steps.fork_version.outputs.changed == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.fork_version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: output/Window Manager*.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true

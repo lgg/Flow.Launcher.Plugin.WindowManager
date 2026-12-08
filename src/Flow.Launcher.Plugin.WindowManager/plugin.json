@@ -4,9 +4,9 @@
   "Name": "Window Manager",
   "Description": "Easily move and resize application windows",
   "Author": "Jack251970",
-  "Version": "2.0.3",
+  "Version": "2.1.0",
   "Language": "csharp",
-  "Website": "https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager",
+  "Website": "https://github.com/lgg/Flow.Launcher.Plugin.WindowManager",
   "IcoPath": "Images/icon.png",
   "ExecuteFileName": "Flow.Launcher.Plugin.WindowManager.dll",
   "MinimumAppVersion": "2.1.0"

@@ -3,13 +3,13 @@
   <PropertyGroup>
     <PackageId>Flow.Launcher.Plugin.WindowManager</PackageId>
     <Authors>Jack251970</Authors>
-    <PackageProjectUrl>https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/lgg/Flow.Launcher.Plugin.WindowManager</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/lgg/Flow.Launcher.Plugin.WindowManager</RepositoryUrl>
     <PackageTags>flow-launcher flow-plugin</PackageTags>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Nullable>enable</Nullable>
     <TargetFramework>net9.0-windows10.0.19041</TargetFramework>
-    <Version>2.0.3</Version>
+    <Version>2.1.0</Version>
     <ReleaseOutputPath>./bin/Release</ReleaseOutputPath>
     <UseWPF>true</UseWPF>
   </PropertyGroup>

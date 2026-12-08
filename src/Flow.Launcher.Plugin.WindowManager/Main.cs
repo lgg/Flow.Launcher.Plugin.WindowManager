@@ -275,10 +275,72 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     #region Query List
 
+    private static readonly string[] LayoutSuggestions =
+    [
+        "Columns 2", "Columns 3", "Columns 4", "Columns 5", "Columns auto",
+        "Rows 2", "Rows 3", "Rows 4", "Rows 5", "Rows auto",
+        "Grid 2x2", "Grid 2x3", "Grid 3x2", "Layout restore"
+    ];
+
+    private static void AddLayoutResults(List<Result> results, string? search)
+    {
+        var term = (search ?? string.Empty).Trim();
+        if (LayoutSpec.TryParse(term, out var exact))
+        {
+            results.Add(LayoutResult(term, exact, 1000));
+            return;
+        }
+        foreach (var suggestion in LayoutSuggestions)
+        {
+            if (suggestion.StartsWith(term, StringComparison.OrdinalIgnoreCase) &&
+                LayoutSpec.TryParse(suggestion, out var spec))
+                results.Add(LayoutResult(suggestion, spec, 50));
+        }
+    }
+
+    private static Result LayoutResult(string command, LayoutSpec spec, int score) => new()
+    {
+        Title = command,
+        AutoCompleteText = command,
+        SubTitle = Context.API.GetTranslation(spec.Restore
+            ? "flowlauncher_plugin_windowmanager_layout_restore_subtitle"
+            : "flowlauncher_plugin_windowmanager_layout_subtitle"),
+        IcoPath = spec.Restore ? "Images/restore.png" : "Images/icon.png",
+        Score = score,
+        Action = context =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    Context.API.HideMainWindow();
+                    for (int i = 0; i < 30 && Context.API.IsMainWindowVisible(); i++)
+                        await Task.Delay(100);
+                    if (Context.API.IsMainWindowVisible())
+                        throw new InvalidOperationException("Flow Launcher did not hide.");
+                    var foreground = WindowLayout.GetForegroundWindow();
+                    for (int i = 0; i < 10 && !WindowLayout.IsExternalForeground(foreground); i++)
+                    {
+                        await Task.Delay(50);
+                        foreground = WindowLayout.GetForegroundWindow();
+                    }
+                    WindowLayout.Execute(spec, foreground,
+                        message => Context.API.LogInfo(ClassName, message));
+                }
+                catch (Exception ex)
+                {
+                    Context.API.LogError(ClassName, $"Layout failed: {ex}");
+                }
+            });
+            return true;
+        }
+    };
+
     private List<Result> QueryList(Query query)
     {
         var results = new List<Result>();
         var searchTerm = query.Search;
+        AddLayoutResults(results, searchTerm);
         if (string.IsNullOrEmpty(searchTerm))
         {
             foreach (var command in _commands)
