@@ -279,7 +279,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
     [
         "Columns 2", "Columns 3", "Columns 4", "Columns 5", "Columns auto",
         "Rows 2", "Rows 3", "Rows 4", "Rows 5", "Rows auto",
-        "Grid 2x2", "Grid 2x3", "Grid 3x2", "Layout restore"
+        "Grid 2x2", "Grid 2x3", "Grid 3x2", "Layout restore",
+        "Here columns 3", "Here columns 4", "Here columns 5", "Here rows 3", "Here grid 2x2", "Here layout restore"
     ];
 
     private static void AddLayoutResults(List<Result> results, string? search)
@@ -309,6 +310,7 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         Score = score,
         Action = context =>
         {
+            var invocation = WindowLayout.InvocationWindow();
             _ = Task.Run(async () =>
             {
                 try
@@ -324,12 +326,15 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
                         await Task.Delay(50);
                         foreground = WindowLayout.GetForegroundWindow();
                     }
-                    WindowLayout.Execute(spec, foreground,
+                    var outcome = WindowLayout.Execute(spec, foreground, invocation,
                         message => Context.API.LogInfo(ClassName, message));
+                    Context.API.LogInfo(ClassName, outcome.Message);
+                    if (outcome.Warning) Context.API.ShowMsg("Window Manager", outcome.Message);
                 }
                 catch (Exception ex)
                 {
                     Context.API.LogError(ClassName, $"Layout failed: {ex}");
+                    Context.API.ShowMsgError("Window Manager", ex.Message);
                 }
             });
             return true;
@@ -340,7 +345,9 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
     {
         var results = new List<Result>();
         var searchTerm = query.Search;
+        WindowLayout.RememberLauncherWindow();
         AddLayoutResults(results, searchTerm);
+        if (LayoutSpec.TryParse(searchTerm ?? string.Empty, out _)) return results;
         if (string.IsNullOrEmpty(searchTerm))
         {
             foreach (var command in _commands)
@@ -412,9 +419,12 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static async Task HandleForForegroundWindowAsync(Action<HWND> action)
     {
-        while (Context.API.IsMainWindowVisible())
-        {
+        for (int i = 0; i < 30 && Context.API.IsMainWindowVisible(); i++)
             await Task.Delay(100);
+        if (Context.API.IsMainWindowVisible())
+        {
+            Context.API.LogError(ClassName, "Flow Launcher did not hide");
+            return;
         }
 
         var handle = PInvoke.GetForegroundWindow();
@@ -429,9 +439,12 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static async Task HandleForForegroundWindowAsync(Action<HWND, RECT> action)
     {
-        while (Context.API.IsMainWindowVisible())
-        {
+        for (int i = 0; i < 30 && Context.API.IsMainWindowVisible(); i++)
             await Task.Delay(100);
+        if (Context.API.IsMainWindowVisible())
+        {
+            Context.API.LogError(ClassName, "Flow Launcher did not hide");
+            return;
         }
 
         var handle = PInvoke.GetForegroundWindow();
@@ -496,7 +509,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static void Maximize(HWND handle)
     {
-        if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_MAXIMIZE))
+        PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_MAXIMIZE);
+        if (!PInvoke.IsZoomed(handle))
         {
             Context.API.LogError(ClassName, "Failed to maximize");
         }
@@ -504,7 +518,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static void Minimize(HWND handle)
     {
-        if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_MINIMIZE))
+        PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_MINIMIZE);
+        if (!PInvoke.IsIconic(handle))
         {
             Context.API.LogError(ClassName, "Failed to minimize");
         }
@@ -512,7 +527,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static void Restore(HWND handle)
     {
-        if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+        PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+        if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
         {
             Context.API.LogError(ClassName, "Failed to restore");
         }
@@ -520,7 +536,7 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private static void Close(HWND handle)
     {
-        if (PInvoke.SendMessage(handle, PInvoke.WM_CLOSE, 0, 0) != new LRESULT(0))
+        if (!PInvoke.PostMessage(handle, PInvoke.WM_CLOSE, 0, 0))
         {
             Context.API.LogError(ClassName, "Failed to close");
         }
@@ -647,7 +663,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Restore window if window is maximized
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
             }
@@ -664,11 +681,11 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
         var width = rect.Width - intervalWidth;
         var height = rect.Height - intervalHeight;
-        width = width < 0 ? 0 : width;
-        height = height < 0 ? 0 : height;
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
 
-        var winX = (int)Math.Round(rect.X + intervalWidth / 2.0);
-        var winY = (int)Math.Round(rect.Y + intervalHeight / 2.0);
+        var winX = (int)Math.Round(rect.X + (rect.Width - width) / 2.0);
+        var winY = (int)Math.Round(rect.Y + (rect.Height - height) / 2.0);
 
         if (!PInvoke.SetWindowPos(handle, HWND.Null, winX, winY, width, height,
             SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE))
@@ -695,13 +712,13 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         width = width > screen.RectWork.Width ? (int)Math.Round(screen.RectWork.Width) : width;
         height = height > screen.RectWork.Height ? (int)Math.Round(screen.RectWork.Height) : height;
 
-        var winX = (int)Math.Round(rect.X - intervalWidth / 2.0);
-        var winY = (int)Math.Round(rect.Y - intervalHeight / 2.0);
+        var winX = (int)Math.Round(rect.X + (rect.Width - width) / 2.0);
+        var winY = (int)Math.Round(rect.Y + (rect.Height - height) / 2.0);
 
         if (!PInvoke.SetWindowPos(handle, HWND.Null, winX, winY, width, height,
             SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE))
         {
-            Context.API.LogError(ClassName, "Failed to make smaller");
+            Context.API.LogError(ClassName, "Failed to make larger");
         }
     }
 
@@ -717,7 +734,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -751,7 +769,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -778,7 +797,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -807,7 +827,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -836,7 +857,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -865,7 +887,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -894,7 +917,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -923,7 +947,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -952,7 +977,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;
@@ -981,7 +1007,8 @@ public class WindowManager : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // Must make sure window restored
         if (PInvoke.IsZoomed(handle))
         {
-            if (!PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE))
+            PInvoke.ShowWindow(handle, SHOW_WINDOW_CMD.SW_RESTORE);
+            if (PInvoke.IsZoomed(handle) || PInvoke.IsIconic(handle))
             {
                 Context.API.LogError(ClassName, "Failed to restore window");
                 return;

@@ -58,4 +58,38 @@ foreach (int scale in new[] {100, 125, 150, 175, 200})
     Check(requested.Matches(new(-2559, 40, -1920, 1399)), "Rounding tolerance");
     Check(!requested.Matches(new(-2560, 40, -1800, 1400)), "Reject min-size overflow");
 }
-Console.WriteLine("All layout and physical-frame geometry tests passed.");
+// Regression: a fixed layout does not require the exact number of open windows.
+foreach (int n in new[] {4, 5})
+{
+    var request = Parse($"columns {n}");
+    var requested = request.Cells(work, 3);
+    Check(requested.Count == 3 && requested[2].Right < work.Right, "Unused columns remain empty");
+    var compact = request.CompactAlternative(3);
+    Check(compact.HasValue && compact.Value.Columns == 3, "Compact retry after size rejection");
+    Check(compact.Value.Cells(work, 3).Last().Right == work.Right, "Retry covers screen");
+    Check(Parse($"rows {n}").CompactAlternative(3)?.Rows == 3, "Rows retry");
+}
+Check(Parse("columns 3").CompactAlternative(3) == null, "Do not compact full layout");
+Check(Parse("grid 2x3").CompactAlternative(3) == null, "Preserve explicit grid shape");
+Check(Parse("columns auto").CompactAlternative(3) == null, "Do not retry auto");
+// Custom-frame applications need not advertise WS_THICKFRAME.
+Check(LayoutVisibility.IsApplication(0, 0, false, true, false), "Titled custom-frame background application");
+Check(!LayoutVisibility.IsApplication(0, 0x80, false, true, false), "Exclude tool windows");
+Check(!LayoutVisibility.IsApplication(0x40000000, 0, false, true, false), "Exclude child windows");
+Check(!LayoutVisibility.IsApplication(0, 0, true, true, false), "Exclude owned background dialogs");
+Check(LayoutVisibility.IsApplication(0, 0x40000, true, false, false), "Explicit app window");
+Check(LayoutVisibility.IsCurrent(null, false, false), "COM failure with known uncloaked window");
+Check(LayoutVisibility.IsCurrent(true, null, false), "DWM failure with verified current desktop");
+Check(!LayoutVisibility.IsCurrent(false, false, true), "Do not override other desktop");
+Check(!LayoutVisibility.IsCurrent(true, true, true), "Do not include cloaked window");
+Check(!LayoutVisibility.IsCurrent(null, null, false), "Fail closed when both checks unavailable");
+Check(LayoutVisibility.IsCurrent(null, null, true), "Foreground fallback");
+var targetCell = new LayoutRect(0, 0, 400, 900);
+Check(new LayoutRect(3, 0, 395, 900).Fits(targetCell), "Accept contained non-exact frame");
+Check(!new LayoutRect(0, 0, 500, 900).Fits(targetCell), "Reject real overflow");
+Check(!new LayoutRect(100, 0, 300, 900).Fits(targetCell), "Reject misplaced frame");
+Check(Parse("here columns 5").OnLauncherMonitor, "Explicit launcher monitor");
+Check(Parse("here columns 5").CompactAlternative(3)?.OnLauncherMonitor == true, "Preserve explicit monitor on retry");
+Check(Parse("here layout restore").Restore && Parse("here layout restore").OnLauncherMonitor, "Explicit monitor undo");
+Check(LayoutVisibility.IsApplication(0x40000, 0, false, false, false), "Titleless resizable app");
+Console.WriteLine("All layout, DPI and window discovery regression tests passed.");
